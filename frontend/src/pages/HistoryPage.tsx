@@ -93,16 +93,24 @@ export function HistoryPage() {
   const visibleItems = filteredAnalyses.slice(0, visibleCount);
   const hasMore = visibleCount < filteredAnalyses.length;
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     const name = deleteTarget.productName;
-    deleteAnalysis(deleteTarget.id);
-    setDeleteTarget(null);
-    showToast({
-      type: 'info',
-      title: 'Analysis deleted',
-      description: `${name} was removed and dashboard statistics updated.`,
-    });
+    try {
+      await deleteAnalysis(deleteTarget.id);
+      setDeleteTarget(null);
+      showToast({
+        type: 'info',
+        title: 'Analysis deleted',
+        description: `${name} was removed and dashboard statistics updated.`,
+      });
+    } catch (error) {
+      showToast({
+        type: 'error',
+        title: 'Could not delete analysis',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      });
+    }
   };
 
   const handleResetFilters = () => {
@@ -238,13 +246,21 @@ export function HistoryPage() {
                 </Link>
                 <Button
                   variant="secondary"
-                  onClick={() => {
-                    restoreSampleAnalyses();
-                    showToast({
-                      type: 'success',
-                      title: 'Sample products restored',
-                      description: '8 demonstration product analyses are ready to explore.',
-                    });
+                  onClick={async () => {
+                    try {
+                      await restoreSampleAnalyses();
+                      showToast({
+                        type: 'success',
+                        title: 'Sample products restored',
+                        description: '8 demonstration product analyses are ready to explore.',
+                      });
+                    } catch (error) {
+                      showToast({
+                        type: 'error',
+                        title: 'Could not restore sample data',
+                        description: error instanceof Error ? error.message : 'Please try again.',
+                      });
+                    }
                   }}
                 >
                   <RotateCcw className="w-4 h-4" strokeWidth={1.8} />
@@ -287,6 +303,7 @@ export function HistoryPage() {
                       <ProductVisual
                         visualType={item.visualType}
                         imageUrl={item.imageUrl}
+                        thumbnailUrl={item.thumbnailUrl}
                         productName={item.productName}
                         size="sm"
                       />
@@ -338,12 +355,20 @@ export function HistoryPage() {
                     <div className="lg:col-span-2 flex items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          const nowSaved = toggleSavedAnalysis(item.id);
-                          showToast({
-                            type: 'success',
-                            title: nowSaved ? 'Saved to bookmarks' : 'Removed bookmark',
-                          });
+                        onClick={async () => {
+                          try {
+                            const nowSaved = await toggleSavedAnalysis(item.id);
+                            showToast({
+                              type: 'success',
+                              title: nowSaved ? 'Saved to bookmarks' : 'Removed bookmark',
+                            });
+                          } catch (error) {
+                            showToast({
+                              type: 'error',
+                              title: 'Could not update bookmark',
+                              description: error instanceof Error ? error.message : 'Please try again.',
+                            });
+                          }
                         }}
                         aria-label={saved ? 'Remove bookmark' : 'Save analysis'}
                         title={saved ? 'Saved' : 'Save analysis'}

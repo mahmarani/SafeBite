@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { UploadedImageAsset } from '../components/scanner/ImageDropzone';
+import { createEmptyHealthProfile, DEFAULT_USER_PREFERENCES } from '../data/defaultProfile';
 import { INITIAL_MOCK_PRODUCTS } from '../data/mockProducts';
 import { analysisService } from '../services/analysisService';
 import { profileService } from '../services/profileService';
+import { workspaceService } from '../services/workspaceService';
 import {
   HealthProfile,
   ProductAnalysis,
@@ -26,6 +28,7 @@ interface AppDataContextValue {
   compareIds: [string, string];
   healthProfile: HealthProfile;
   preferences: UserPreferences;
+  isDataLoading: boolean;
   stats: DashboardStats;
   getAnalysisById: (id: string) => ProductAnalysis | undefined;
   addScannedAnalysis: (
@@ -33,16 +36,16 @@ interface AppDataContextValue {
     input: ProductScanInput,
     onStageChange?: (stepIndex: number) => void
   ) => Promise<ProductAnalysis>;
-  deleteAnalysis: (id: string) => void;
-  clearAllAnalyses: () => void;
-  restoreSampleAnalyses: () => void;
-  toggleSavedAnalysis: (id: string) => boolean;
+  deleteAnalysis: (id: string) => Promise<void>;
+  clearAllAnalyses: () => Promise<void>;
+  restoreSampleAnalyses: () => Promise<void>;
+  toggleSavedAnalysis: (id: string) => Promise<boolean>;
   isSavedAnalysis: (id: string) => boolean;
   setCompareSelection: (ids: [string, string]) => void;
   addProductToCompare: (id: string) => void;
-  updateHealthProfile: (next: HealthProfile) => HealthProfile;
-  resetHealthProfile: () => HealthProfile;
-  updatePreferences: (next: UserPreferences) => void;
+  updateHealthProfile: (next: HealthProfile) => Promise<HealthProfile>;
+  resetHealthProfile: () => Promise<HealthProfile>;
+  updatePreferences: (next: UserPreferences) => Promise<void>;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -50,30 +53,56 @@ const AppDataContext = createContext<AppDataContextValue | null>(null);
 export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
 
-  const [analyses, setAnalyses] = useState<ProductAnalysis[]>(() =>
-    analysisService.getAllAnalyses()
-  );
-  const [savedIds, setSavedIds] = useState<string[]>(() => analysisService.getSavedIds());
-  const [compareIds, setCompareIds] = useState<[string, string]>(() =>
-    analysisService.getCompareIds()
-  );
+  const [analyses, setAnalyses] = useState<ProductAnalysis[]>([]);
+  const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [compareIds, setCompareIds] = useState<[string, string]>(['', '']);
   const [healthProfile, setHealthProfile] = useState<HealthProfile>(() =>
-    profileService.getHealthProfile(user?.fullName)
+    createEmptyHealthProfile(user?.fullName || '')
   );
-  const [preferences, setPreferences] = useState<UserPreferences>(() =>
-    profileService.getPreferences()
-  );
+  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  const [isDataLoading, setIsDataLoading] = useState(false);
 
-  // Keep health profile personal name gently synced if user signs up with a new account and profile has default empty name
+  // Load strictly the authenticated user's profile, preferences, and scan history from MongoDB.
   useEffect(() => {
-    if (user?.fullName && !healthProfile.personal.fullName) {
-      const updated = profileService.saveHealthProfile({
-        ...healthProfile,
-        personal: { ...healthProfile.personal, fullName: user.fullName },
-      });
-      setHealthProfile(updated);
+    if (!user) {
+      setAnalyses([]);
+      setSavedIds([]);
+      setCompareIds(['', '']);
+      setHealthProfile(createEmptyHealthProfile(''));
+      setPreferences(DEFAULT_USER_PREFERENCES);
+      setIsDataLoading(false);
+      return;
     }
-  }, [user?.fullName, healthProfile]);
+
+    let cancelled = false;
+    setAnalyses([]);
+    setSavedIds([]);
+    setCompareIds(['', '']);
+    setHealthProfile(createEmptyHealthProfile(user.fullName));
+    setPreferences(DEFAULT_USER_PREFERENCES);
+    setIsDataLoading(true);
+
+    workspaceService
+      .getWorkspace()
+      .then((workspace) => {
+        if (cancelled) return;
+        setHealthProfile(workspace.healthProfile);
+        setPreferences(workspace.preferences);
+        setAnalyses(workspace.analyses);
+        setSavedIds(workspace.savedIds);
+        setCompareIds(workspace.compareIds);
+      })
+      .catch(() => {
+        // Keep clean empty user state if backend workspace fetch fails transiently.
+      })
+      .finally(() => {
+        if (!cancelled) setIsDataLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   const stats = useMemo<DashboardStats>(() => {
     const totalScanned = analyses.length;
@@ -112,61 +141,47 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       input: ProductScanInput,
       onStageChange?: (stepIndex: number) => void
     ) => {
-      const imageToStore = preferences.privacy.saveScanImagesLocally ? asset.dataUrl : '';
       const result = await analysisService.analyzeProduct(asset, input, {
-        imageUrlToStore: imageToStore,
         onStageChange,
       });
-      setAnalyses((prev) => {
-        const next = [result, ...prev];
-        analysisService.saveAnalyses(next);
-        return next;
-      });
+      setAnalyses((prev) => [result, ...prev]);
       return result;
     },
-    [preferences.privacy.saveScanImagesLocally]
+    []
   );
 
-  const deleteAnalysis = useCallback((id: string) => {
-    setAnalyses((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      analysisService.saveAnalyses(next);
-      return next;
-    });
-    setSavedIds((prev) => {
-      const next = prev.filter((savedId) => savedId !== id);
-      analysisService.saveSavedIds(next);
-      return next;
-    });
+  const deleteAnalysis = useCallback(async (id: string) => {
+    await analysisService.deleteAnalysis(id);
+    setAnalyses((prev) => prev.filter((item) => item.id !== id));
+    setSavedIds((prev) => prev.filter((savedId) => savedId !== id));
   }, []);
 
-  const clearAllAnalyses = useCallback(() => {
+  const clearAllAnalyses = useCallback(async () => {
+    await analysisService.clearAllAnalyses();
     setAnalyses([]);
-    analysisService.saveAnalyses([]);
     setSavedIds([]);
-    analysisService.saveSavedIds([]);
+    setCompareIds(['', '']);
   }, []);
 
-  const restoreSampleAnalyses = useCallback(() => {
+  const restoreSampleAnalyses = useCallback(async () => {
     const demoSeed = INITIAL_MOCK_PRODUCTS.map((item) => ({ ...item, isDemo: true }));
-    setAnalyses(demoSeed);
-    analysisService.saveAnalyses(demoSeed);
     const defaultSaved = ['prod-whole-grain-cereal', 'prod-greek-yogurt'];
-    setSavedIds(defaultSaved);
-    analysisService.saveSavedIds(defaultSaved);
+    const workspace = await analysisService.restoreSampleAnalyses(demoSeed, defaultSaved);
+    setAnalyses(workspace.analyses);
+    setSavedIds(workspace.savedIds);
   }, []);
 
-  const toggleSavedAnalysis = useCallback((id: string) => {
-    let nowSaved = false;
-    setSavedIds((prev) => {
-      const exists = prev.includes(id);
-      nowSaved = !exists;
-      const next = exists ? prev.filter((item) => item !== id) : [...prev, id];
-      analysisService.saveSavedIds(next);
-      return next;
-    });
-    return nowSaved;
-  }, []);
+  const toggleSavedAnalysis = useCallback(
+    async (id: string) => {
+      const nextSaved = !savedIds.includes(id);
+      await analysisService.setBookmark(id, nextSaved);
+      setSavedIds((prev) =>
+        nextSaved ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)
+      );
+      return nextSaved;
+    },
+    [savedIds]
+  );
 
   const isSavedAnalysis = useCallback(
     (id: string) => savedIds.includes(id),
@@ -175,40 +190,40 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const setCompareSelection = useCallback((ids: [string, string]) => {
     setCompareIds(ids);
-    analysisService.saveCompareIds(ids);
+    void analysisService.saveCompareIds(ids).catch(() => {});
   }, []);
 
   const addProductToCompare = useCallback(
     (id: string) => {
       setCompareIds((prev) => {
-        const [first, second] = prev;
-        if (first === id || second === id) return prev;
+        const [first] = prev;
+        if (first === id || prev[1] === id) return prev;
         const fallbackSecond =
           analyses.find((a) => a.id !== id && a.id === first)?.id ||
           analyses.find((a) => a.id !== id)?.id ||
           '';
         const next: [string, string] = [id, fallbackSecond];
-        analysisService.saveCompareIds(next);
+        void analysisService.saveCompareIds(next).catch(() => {});
         return next;
       });
     },
     [analyses]
   );
 
-  const updateHealthProfile = useCallback((next: HealthProfile) => {
-    const saved = profileService.saveHealthProfile(next);
+  const updateHealthProfile = useCallback(async (next: HealthProfile) => {
+    const saved = await profileService.saveHealthProfile(next);
     setHealthProfile(saved);
     return saved;
   }, []);
 
-  const resetHealthProfile = useCallback(() => {
-    const fresh = profileService.resetHealthProfile(user?.fullName);
+  const resetHealthProfile = useCallback(async () => {
+    const fresh = await profileService.resetHealthProfile();
     setHealthProfile(fresh);
     return fresh;
-  }, [user?.fullName]);
+  }, []);
 
-  const updatePreferences = useCallback((next: UserPreferences) => {
-    const saved = profileService.savePreferences(next);
+  const updatePreferences = useCallback(async (next: UserPreferences) => {
+    const saved = await profileService.savePreferences(next);
     setPreferences(saved);
   }, []);
 
@@ -220,6 +235,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         compareIds,
         healthProfile,
         preferences,
+        isDataLoading,
         stats,
         getAnalysisById,
         addScannedAnalysis,

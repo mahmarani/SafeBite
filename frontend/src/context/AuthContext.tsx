@@ -1,110 +1,87 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { authService } from '../services/authService';
 import { UserAccount } from '../types';
+
+type Result = { ok: boolean; error?: string };
 
 interface AuthContextValue {
   user: UserAccount | null;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => { ok: boolean; error?: string };
-  loginDemo: () => UserAccount;
-  register: (payload: {
-    fullName: string;
-    email: string;
-    password: string;
-  }) => { ok: boolean; error?: string };
-  updateAccount: (updates: { fullName: string; email: string }) => {
-    ok: boolean;
-    error?: string;
-  };
-  changePassword: (
-    currentPassword: string,
-    newPassword: string
-  ) => { ok: boolean; error?: string };
+  isLoading: boolean;
+  login: (email: string, password: string) => Promise<Result>;
+  register: (payload: { fullName: string; email: string; password: string }) => Promise<Result>;
+  updateAccount: (updates: { fullName: string; email: string }) => Promise<Result>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<Result>;
   logout: () => void;
-  deleteAccount: () => void;
+  deleteAccount: () => Promise<Result>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserAccount | null>(() => authService.getCurrentUser());
+  const [isLoading, setIsLoading] = useState(true);
 
-  const login = useCallback((email: string, password: string) => {
-    const result = authService.login(email, password);
-    if (result.user) {
-      setUser(result.user);
+  useEffect(() => {
+    authService.restoreSession().then(setUser).finally(() => setIsLoading(false));
+  }, []);
+
+  const login = useCallback(async (email: string, password: string): Promise<Result> => {
+    try {
+      setUser(await authService.login(email, password));
       return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'Unable to sign in.') };
     }
-    return { ok: false, error: result.error };
   }, []);
 
-  const loginDemo = useCallback(() => {
-    const account = authService.loginDemo();
-    setUser(account);
-    return account;
+  const register = useCallback(async (payload: { fullName: string; email: string; password: string }): Promise<Result> => {
+    try {
+      setUser(await authService.register(payload));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'Could not create account.') };
+    }
   }, []);
 
-  const register = useCallback(
-    (payload: { fullName: string; email: string; password: string }) => {
-      const result = authService.register(payload);
-      if (result.user) {
-        setUser(result.user);
-        return { ok: true };
-      }
-      return { ok: false, error: result.error };
-    },
-    []
-  );
+  const updateAccount = useCallback(async (updates: { fullName: string; email: string }): Promise<Result> => {
+    if (!user) return { ok: false, error: 'Not authenticated.' };
+    try {
+      setUser(await authService.updateAccount(updates));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'Could not update account.') };
+    }
+  }, [user]);
 
-  const updateAccount = useCallback(
-    (updates: { fullName: string; email: string }) => {
-      if (!user) return { ok: false, error: 'Not authenticated.' };
-      const result = authService.updateAccount(user.id, updates);
-      if (result.user) {
-        setUser(result.user);
-        return { ok: true };
-      }
-      return { ok: false, error: result.error };
-    },
-    [user]
-  );
-
-  const changePassword = useCallback(
-    (currentPassword: string, newPassword: string) => {
-      if (!user) return { ok: false, error: 'Not authenticated.' };
-      return authService.changePassword(user.id, currentPassword, newPassword);
-    },
-    [user]
-  );
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string): Promise<Result> => {
+    if (!user) return { ok: false, error: 'Not authenticated.' };
+    try {
+      await authService.changePassword(currentPassword, newPassword);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'Could not update password.') };
+    }
+  }, [user]);
 
   const logout = useCallback(() => {
     authService.logout();
     setUser(null);
   }, []);
 
-  const deleteAccount = useCallback(() => {
-    if (!user) return;
-    authService.deleteAccount(user.id);
-    setUser(null);
+  const deleteAccount = useCallback(async (): Promise<Result> => {
+    if (!user) return { ok: false, error: 'Not authenticated.' };
+    try {
+      await authService.deleteAccount();
+      setUser(null);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, 'Could not delete account.') };
+    }
   }, [user]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: Boolean(user),
-        login,
-        loginDemo,
-        register,
-        updateAccount,
-        changePassword,
-        logout,
-        deleteAccount,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={{ user, isAuthenticated: Boolean(user), isLoading, login, register, updateAccount, changePassword, logout, deleteAccount }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

@@ -112,6 +112,7 @@ export interface ProductAnalysis {
   brand: string;
   category: ProductCategory;
   imageUrl?: string | null;
+  thumbnailUrl?: string | null;
   visualType: ProductVisualType;
   analysisDate: string; // ISO string
   healthScore: number | null; // 0 - 100 or null when insufficient data

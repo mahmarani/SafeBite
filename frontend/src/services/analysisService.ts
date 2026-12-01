@@ -1,4 +1,3 @@
-import { INITIAL_MOCK_PRODUCTS } from '../data/mockProducts';
 import {
   AnalysisErrorResponse,
   AnalyzeErrorCode,
@@ -8,11 +7,8 @@ import {
   ProductAnalysis,
   ProductScanInput,
 } from '../types';
-import { STORAGE_KEYS, storageService } from './storageService';
-
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
-  'http://127.0.0.1:8000';
+import { API_BASE_URL, apiRequest, authHeaders } from './authService';
+import type { UserWorkspace } from './workspaceService';
 
 export class AnalyzeApiError extends Error {
   code: AnalyzeErrorCode;
@@ -44,40 +40,49 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 }
 
 export const analysisService = {
-  getAllAnalyses(): ProductAnalysis[] {
-    const stored = storageService.get<ProductAnalysis[] | null>(STORAGE_KEYS.ANALYSES, null);
-    if (stored === null) {
-      const demoSeed = INITIAL_MOCK_PRODUCTS.map((item) => ({ ...item, isDemo: true }));
-      storageService.set(STORAGE_KEYS.ANALYSES, demoSeed);
-      return demoSeed;
-    }
-    return stored;
+  async deleteAnalysis(id: string): Promise<void> {
+    await apiRequest<void>(`/me/analyses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
   },
 
-  saveAnalyses(list: ProductAnalysis[]): void {
-    storageService.set(STORAGE_KEYS.ANALYSES, list);
+  async clearAllAnalyses(): Promise<void> {
+    await apiRequest<void>('/me/analyses', {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
   },
 
-  getSavedIds(): string[] {
-    return storageService.get<string[]>(STORAGE_KEYS.SAVED_IDS, [
-      'prod-whole-grain-cereal',
-      'prod-greek-yogurt',
-    ]);
+  async restoreSampleAnalyses(
+    analyses: ProductAnalysis[],
+    savedIds: string[]
+  ): Promise<UserWorkspace> {
+    return apiRequest<UserWorkspace>('/me/analyses/bulk', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ analyses, savedIds }),
+    });
   },
 
-  saveSavedIds(ids: string[]): void {
-    storageService.set(STORAGE_KEYS.SAVED_IDS, ids);
+  async setBookmark(id: string, saved: boolean): Promise<{ id: string; saved: boolean }> {
+    return apiRequest<{ id: string; saved: boolean }>(
+      `/me/analyses/${encodeURIComponent(id)}/bookmark`,
+      {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ saved }),
+      }
+    );
   },
 
-  getCompareIds(): [string, string] {
-    return storageService.get<[string, string]>(STORAGE_KEYS.COMPARE_IDS, [
-      'prod-whole-grain-cereal',
-      'prod-chocolate-spread',
-    ]);
-  },
-
-  saveCompareIds(ids: [string, string]): void {
-    storageService.set(STORAGE_KEYS.COMPARE_IDS, ids);
+  async saveCompareIds(ids: [string, string]): Promise<[string, string]> {
+    const res = await apiRequest<{ compareIds: [string, string] }>('/me/compare', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ compareIds: ids }),
+    });
+    return res.compareIds;
   },
 
   /**
@@ -131,6 +136,7 @@ export const analysisService = {
     try {
       response = await fetch(`${API_BASE_URL}/analyze`, {
         method: 'POST',
+        headers: authHeaders(),
         body: formData,
       });
     } catch {
@@ -190,7 +196,8 @@ export const analysisService = {
 
     return {
       ...pipelineResult.product_analysis,
-      imageUrl: options?.imageUrlToStore ?? '',
+      imageUrl: pipelineResult.product_analysis.imageUrl ?? null,
+      thumbnailUrl: pipelineResult.product_analysis.thumbnailUrl ?? null,
       isDemo: false,
       scanId: pipelineResult.scan_id,
     };

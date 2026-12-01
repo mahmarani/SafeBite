@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext';
 import { validateLoginForm, ValidationErrors } from '../utils/validation';
 
 export function LoginPage() {
-  const { login, loginDemo } = useAuth();
+  const { login } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -20,8 +20,9 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -29,7 +30,9 @@ export function LoginPage() {
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
 
-    const result = login(email, password);
+    setIsSubmitting(true);
+    const result = await login(email, password);
+    setIsSubmitting(false);
     if (!result.ok) {
       setFormError(result.error || 'Unable to sign in.');
       return;
@@ -39,16 +42,6 @@ export function LoginPage() {
       type: 'success',
       title: 'Welcome back',
       description: 'Signed in to your NutriLens workspace.',
-    });
-    navigate(redirectTo, { replace: true });
-  };
-
-  const handleDemoLogin = () => {
-    loginDemo();
-    showToast({
-      type: 'success',
-      title: 'Signed in with Demo Account',
-      description: 'Exploring as Claire Bennett (claire.bennett@nutrilens.demo).',
     });
     navigate(redirectTo, { replace: true });
   };
@@ -155,31 +148,12 @@ export function LoginPage() {
               </div>
 
               <div className="pt-1">
-                <Button type="submit" variant="primary" fullWidth>
-                  Sign In
+                <Button type="submit" variant="primary" fullWidth disabled={isSubmitting}>
+                  {isSubmitting ? 'Signing In…' : 'Sign In'}
                 </Button>
               </div>
             </form>
 
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-[#E8E1D5]" />
-              <span className="text-[12px] text-[#6A6057]">or continue quickly</span>
-              <div className="h-px flex-1 bg-[#E8E1D5]" />
-            </div>
-
-            <Button type="button" variant="secondary" fullWidth onClick={handleDemoLogin}>
-              Sign In with Demo Account
-            </Button>
-
-            <div className="mt-5 inset-surface border border-[#E8E1D5] px-3.5 py-2.5 text-[12px] text-[#5C534A] leading-[18px]">
-              <span className="font-semibold text-[#1F1A17]">Prototype Notice: </span>
-              Authentication uses local browser storage for demonstration only. Demo credentials:
-              <span className="font-data font-medium text-[#1F1A17]">
-                {' '}
-                claire.bennett@nutrilens.demo
-              </span>{' '}
-              / <span className="font-data font-medium text-[#1F1A17]">demo1234</span>.
-            </div>
 
             <p className="mt-5 text-center text-[13px] text-[#5C534A]">
               New to NutriLens?{' '}

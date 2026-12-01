@@ -62,6 +62,7 @@ class ParsedNutrient(BaseModel):
     unit: str | None = None
     basis: Literal["per_100g", "per_100ml", "per_serving", "unknown"]
     value_per_100g: float | None = None
+    value_per_100ml: float | None = None
     source_field: str
     raw_text: str = ""
     confidence: float = Field(ge=0, le=1)
@@ -162,6 +163,7 @@ class ProductAnalysis(BaseModel):
     brand: str
     category: ProductCategory
     imageUrl: Optional[str] = None
+    thumbnailUrl: Optional[str] = None
     visualType: ProductVisualType = "uploaded"
     analysisDate: str
     healthScore: Optional[float] = None

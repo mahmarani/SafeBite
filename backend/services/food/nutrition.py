@@ -42,9 +42,16 @@ _SERVING_SIZE_RE = re.compile(
     r"\b(?:serving\s+size|per\s+serving|portion)\s*:?(?:[^\n,;]{0,24}?\()?\s*(\d+(?:\.\d+)?)\s*(g|mg|ml)\b",
     re.IGNORECASE,
 )
+_CONTAINER_SIZE_RE = re.compile(
+    r"\bper\s+(?:\d+(?:\.\d+)?\s+)?(?:can|bottle|pack|container)\b[^\n,;]{0,32}?\(?\s*(\d+(?:\.\d+)?)\s*(g|mg|ml)\b",
+    re.IGNORECASE,
+)
 _PER_100G_RE = re.compile(r"\b(?:per\s+100\s*g|/100\s*g)\b", re.IGNORECASE)
 _PER_100ML_RE = re.compile(r"\b(?:per\s+100\s*ml|/100\s*ml)\b", re.IGNORECASE)
-_PER_SERVING_RE = re.compile(r"\b(?:per\s+serving|per\s+portion|serving\s+size)\b", re.IGNORECASE)
+_PER_SERVING_RE = re.compile(
+    r"\b(?:per\s+serving|per\s+portion|serving\s+size|per\s+(?:\d+(?:\.\d+)?\s+)?(?:can|bottle|pack|container))\b",
+    re.IGNORECASE,
+)
 
 # Dataset-backed plausible bounds per 100g (derived from clean Open Food Facts
 # `data/text_set.parquet` distributions + physical 100g mass/energy limits).
@@ -169,6 +176,7 @@ class ParsedNutrientRecord:
     unit: Optional[str]
     basis: NutrientBasis
     value_per_100g: Optional[float]
+    value_per_100ml: Optional[float]
     source_field: str
     raw_text: str
     confidence: float
@@ -185,11 +193,11 @@ def detect_nutrition_basis(text: str) -> Tuple[NutrientBasis, Optional[float]]:
     has_serving = bool(_PER_SERVING_RE.search(text))
 
     serving_g: Optional[float] = None
-    m_srv = _SERVING_SIZE_RE.search(text)
+    m_srv = _SERVING_SIZE_RE.search(text) or _CONTAINER_SIZE_RE.search(text)
     if m_srv:
         srv_val = float(m_srv.group(1))
         srv_unit = m_srv.group(2).lower()
-        if srv_unit == "g" and srv_val > 0:
+        if srv_unit in ("g", "ml") and srv_val > 0:
             serving_g = srv_val
         elif srv_unit == "mg" and srv_val > 0:
             serving_g = srv_val * 0.001
@@ -201,8 +209,13 @@ def detect_nutrition_basis(text: str) -> Tuple[NutrientBasis, Optional[float]]:
     if has_serving and not has_100g and not has_100ml:
         return "per_serving", serving_g
     if has_100g and has_serving:
-        # Both declared simultaneously without column disambiguation -> ambiguous basis
-        return "unknown", serving_g
+        # Dual-column panels normally list a serving column followed by a
+        # per-100g column.  The parser keeps both values for each row and
+        # deliberately selects the latter below, so use the comparable 100g
+        # basis instead of discarding an otherwise complete panel.
+        return "per_100g", serving_g
+    if has_100ml and has_serving:
+        return "per_100ml", serving_g
     return "unknown", serving_g
 
 
@@ -270,12 +283,19 @@ def _extract_candidates_from_text(
         re.IGNORECASE,
     )
     qty_re = re.compile(
-        r"^(?P<num>-?\d+(?:\.\d+)?)\s*(?P<unit>kcal|kj|mcg|mg|ug|kg|g|cal|%)\b",
+        r"\b(?P<num>-?\d+(?:\.\d+)?)\s*(?P<unit>kcal|kj|mcg|mg|ug|kg|g|cal|%)\b",
         re.IGNORECASE,
     )
 
     for match in pattern.finditer(text):
         raw_name = re.sub(r"\s+", " ", match.group("name").lower().strip())
+        # The short alias "fat" is useful for labels that say just "Fat", but
+        # must not also turn "Trans Fat" into a second Total Fat observation.
+        # The full "saturated fat" and "total fat" alternatives are already
+        # matched before this fallback.
+        prefix = text[max(0, match.start() - 12):match.start()].casefold()
+        if raw_name == "fat" and re.search(r"(?:saturated|trans|total)\s+$", prefix):
+            continue
         canonical_key = syn_map.get(raw_name)
         if not canonical_key:
             continue
@@ -284,24 +304,41 @@ def _extract_candidates_from_text(
         # Strip trailing %DV annotations like "(5% DV)" or "5%"
         qty_head = qty_str.split()[0:2]
         qty_probe = " ".join(qty_head)
-        m_qty = qty_re.match(qty_str) or qty_re.match(qty_probe)
         raw_snippet = match.group(0).strip()
 
-        if not m_qty:
+        # A dual-column row such as "Sugars 5 g 16.7 g" contains two valid
+        # observations.  Preserve both so parse_nutrition_section can choose
+        # the per-100g (right-hand) value rather than treating them as a
+        # conflicting duplicate.
+        all_qty_matches = list(qty_re.finditer(qty_str))
+        # Retain adjacent numeric columns only.  Once prose begins again we
+        # have reached the next nutrition row (for example, ``Protein 0g``)
+        # and must not attach that value to the preceding Sugars row.
+        qty_matches = []
+        for candidate in all_qty_matches:
+            if qty_matches:
+                bridge = qty_str[qty_matches[-1].end():candidate.start()]
+                if re.search(r"[a-z]", bridge, re.IGNORECASE):
+                    break
+            qty_matches.append(candidate)
+        if not qty_matches:
+            probe_match = qty_re.match(qty_probe)
+            qty_matches = [probe_match] if probe_match else []
+        if not qty_matches:
             malformed[canonical_key] = raw_snippet
             continue
+        for m_qty in qty_matches:
+            num = float(m_qty.group("num"))
+            unit = m_qty.group("unit").lower()
+            target_for_conv = "sodium_mg" if canonical_key == "salt_to_sodium_mg" else canonical_key
+            converted = convert_nutrient_value(num, unit, canonical_key)
+            if converted is None:
+                malformed[canonical_key] = raw_snippet
+                continue
 
-        num = float(m_qty.group("num"))
-        unit = m_qty.group("unit").lower()
-        target_for_conv = "sodium_mg" if canonical_key == "salt_to_sodium_mg" else canonical_key
-        converted = convert_nutrient_value(num, unit, canonical_key)
-        if converted is None:
-            malformed[canonical_key] = raw_snippet
-            continue
-
-        conv_val, conv_unit = converted
-        store_key = target_for_conv
-        candidates.setdefault(store_key, []).append((conv_val, conv_unit, raw_snippet))
+            conv_val, conv_unit = converted
+            store_key = target_for_conv
+            candidates.setdefault(store_key, []).append((conv_val, conv_unit, raw_snippet))
 
     return candidates, malformed
 
@@ -333,6 +370,8 @@ def parse_nutrition_section(
 ) -> Dict[str, ParsedNutrientRecord]:
     """Parse supported nutrients from a nutrition section with explicit basis & ambiguity handling."""
     basis, serving_size_g = detect_nutrition_basis(nutrition_text or "")
+    serving_match = _SERVING_SIZE_RE.search(nutrition_text or "") or _CONTAINER_SIZE_RE.search(nutrition_text or "")
+    serving_is_ml = bool(serving_match and serving_match.group(2).casefold() == "ml")
     candidates, malformed = _extract_candidates_from_text(nutrition_text or "")
     ner_confs = _ner_confidence_lookup(entities)
 
@@ -350,6 +389,7 @@ def parse_nutrition_section(
                     unit=None,
                     basis=basis,
                     value_per_100g=None,
+                    value_per_100ml=None,
                     source_field=source_field,
                     raw_text=malformed[nutrient],
                     confidence=conf,
@@ -363,6 +403,7 @@ def parse_nutrition_section(
                     unit=None,
                     basis=basis,
                     value_per_100g=None,
+                    value_per_100ml=None,
                     source_field=source_field,
                     raw_text="",
                     confidence=0.0,
@@ -395,12 +436,19 @@ def parse_nutrition_section(
                 unit=vals[0][1],
                 basis=basis,
                 value_per_100g=None,
+                value_per_100ml=None,
                 source_field=source_field,
                 raw_text=" | ".join(suspicious_snippets),
                 confidence=conf,
                 reason="suspicious_out_of_range",
             )
             continue
+
+        # In dual-column labels the second value is the per-100g column.  Do
+        # this before duplicate-conflict detection; values from two columns are
+        # expected to differ and must not invalidate the whole nutrient row.
+        if basis in ("per_100g", "per_100ml") and _PER_SERVING_RE.search(nutrition_text):
+            valid_vals = [valid_vals[-1]]
 
         distinct_vals = [v for v, _, _ in valid_vals]
         min_v, max_v = min(distinct_vals), max(distinct_vals)
@@ -412,6 +460,7 @@ def parse_nutrition_section(
                 unit=valid_vals[0][1],
                 basis=basis,
                 value_per_100g=None,
+                value_per_100ml=None,
                 source_field=source_field,
                 raw_text=" | ".join(r for _, _, r in valid_vals),
                 confidence=conf,
@@ -421,17 +470,21 @@ def parse_nutrition_section(
 
         val, unit, raw_snippet = valid_vals[0]
         val_100g: Optional[float] = None
+        val_100ml: Optional[float] = None
         reason: Optional[str] = None
 
         if basis == "per_100g":
             val_100g = round(val, 4)
+        elif basis == "per_100ml":
+            val_100ml = round(val, 4)
         elif basis == "per_serving":
             if serving_size_g is not None and serving_size_g > 0:
-                val_100g = round(val * (100.0 / serving_size_g), 4)
+                if serving_is_ml:
+                    val_100ml = round(val * (100.0 / serving_size_g), 4)
+                else:
+                    val_100g = round(val * (100.0 / serving_size_g), 4)
             else:
-                reason = "per_serving_without_gram_serving_size"
-        elif basis == "per_100ml":
-            reason = "liquid_per_100ml_not_comparable_to_solid_per_100g"
+                reason = "per_serving_without_usable_serving_size"
         else:
             reason = "missing_or_ambiguous_basis"
 
@@ -442,6 +495,7 @@ def parse_nutrition_section(
             unit=unit,
             basis=basis,
             value_per_100g=val_100g,
+            value_per_100ml=val_100ml,
             source_field=source_field,
             raw_text=raw_snippet,
             confidence=conf,
@@ -467,6 +521,7 @@ def parse_nutrition_section(
             unit=sat_fat.unit,
             basis=sat_fat.basis,
             value_per_100g=None,
+            value_per_100ml=None,
             source_field=sat_fat.source_field,
             raw_text=sat_fat.raw_text,
             confidence=sat_fat.confidence,

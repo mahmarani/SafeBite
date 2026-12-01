@@ -28,6 +28,16 @@ python -m backend.tools.run_api
 
 The API docs are available at <http://127.0.0.1:8000/docs>. Local OCR is used by default. Optional Gemini OCR credentials belong in the backend environment, never in the frontend.
 
+## Local authentication database
+
+Login and signup use the local MongoDB server at `mongodb://127.0.0.1:27017` by default, with accounts in the `safebite.users` collection. Start MongoDB before using authentication:
+
+```bash
+sudo systemctl start mongod
+```
+
+For a custom local URI/database, set `MONGODB_URI` and `MONGODB_DB_NAME` in your shell before starting the API. Set a strong `JWT_SECRET` before deploying; the built-in development secret is only for local use. Passwords are bcrypt-hashed and never returned by the API.
+
 ## Run the frontend
 
 In another terminal:

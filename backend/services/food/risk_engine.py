@@ -151,11 +151,9 @@ def _classify_nutrient(
     rule: Dict[str, Any],
 ) -> tuple[Literal["low", "moderate", "high", "unknown"], Optional[RiskWarning]]:
     rule_id = str(rule["rule_id"])
-    cutoffs = rule["cutoffs"]
-    low_max = float(cutoffs["low_max"])
-    medium_max = float(cutoffs["medium_max"])
-
-    if parsed.status != "known" or parsed.value_per_100g is None:
+    is_drink = parsed.value_per_100ml is not None
+    reference_value = parsed.value_per_100ml if is_drink else parsed.value_per_100g
+    if parsed.status != "known" or reference_value is None:
         reason = parsed.reason or "missing_or_ambiguous_value"
         return "unknown", RiskWarning(
             rule_id=f"{rule_id}-UNKNOWN",
@@ -169,11 +167,41 @@ def _classify_nutrient(
             threshold=None,
             confidence=parsed.confidence,
             evidence=parsed.raw_text or None,
-            message=f"{parsed.nutrient} could not be evaluated against per-100g thresholds ({reason}).",
+            message=f"{parsed.nutrient} could not be evaluated against comparable nutrition thresholds ({reason}).",
         )
 
-    val = parsed.value_per_100g
+    # UK front-of-pack rules use separate per-100ml thresholds for drinks.
+    # Sodium cutoffs are salt cutoffs converted to sodium (salt / 2.5).
+    cutoffs = rule["drink_cutoffs"] if is_drink else rule["cutoffs"]
+    low_max = float(cutoffs["low_max"])
+    medium_max = float(cutoffs["medium_max"])
+    val = reference_value
     unit = str(rule["unit"])
+    # For drink portions above 150ml, UK front-of-pack guidance also uses a
+    # portion threshold.  Infer the portion size from the raw and normalised
+    # values so a full sugary can is not presented as healthy merely because
+    # its per-100ml value is amber.
+    if is_drink and parsed.basis == "per_serving" and val > 0 and parsed.value is not None:
+        portion_ml = parsed.value * 100.0 / val
+        portion_high = rule.get("drink_portion_high")
+        if portion_ml > 150.0 and portion_high is not None and parsed.value > float(portion_high):
+            return "high", RiskWarning(
+                rule_id=f"{rule_id}-HIGH-PORTION",
+                category="nutrient_threshold",
+                level="high",
+                source_field=parsed.source_field,
+                nutrient=parsed.nutrient,
+                value=parsed.value,
+                unit=unit,
+                basis="per_serving",
+                threshold=float(portion_high),
+                confidence=parsed.confidence,
+                evidence=parsed.raw_text,
+                message=(
+                    f"{parsed.nutrient} is {parsed.value} {unit} in a {round(portion_ml)}ml drink portion "
+                    f"(high: > {portion_high} {unit}/portion)."
+                ),
+            )
     if val <= low_max:
         return "low", None
 
@@ -186,13 +214,13 @@ def _classify_nutrient(
             nutrient=parsed.nutrient,
             value=val,
             unit=unit,
-            basis="per_100g",
+            basis="per_100ml" if is_drink else "per_100g",
             threshold=low_max,
             confidence=parsed.confidence,
             evidence=parsed.raw_text,
             message=(
-                f"{parsed.nutrient} is {val} {unit} per 100g "
-                f"(moderate: > {low_max} and <= {medium_max} {unit}/100g per {rule_id})."
+                f"{parsed.nutrient} is {val} {unit} per {'100ml' if is_drink else '100g'} "
+                f"(moderate: > {low_max} and <= {medium_max} {unit}/{'100ml' if is_drink else '100g'} per {rule_id})."
             ),
         )
 
@@ -204,13 +232,13 @@ def _classify_nutrient(
         nutrient=parsed.nutrient,
         value=val,
         unit=unit,
-        basis="per_100g",
+        basis="per_100ml" if is_drink else "per_100g",
         threshold=medium_max,
         confidence=parsed.confidence,
         evidence=parsed.raw_text,
         message=(
-            f"{parsed.nutrient} is {val} {unit} per 100g "
-            f"(high: > {medium_max} {unit}/100g per {rule_id})."
+            f"{parsed.nutrient} is {val} {unit} per {'100ml' if is_drink else '100g'} "
+            f"(high: > {medium_max} {unit}/{'100ml' if is_drink else '100g'} per {rule_id})."
         ),
     )
 
@@ -241,6 +269,7 @@ def evaluate_risk_rules(
             unit=rec.unit,
             basis=rec.basis,
             value_per_100g=rec.value_per_100g,
+            value_per_100ml=rec.value_per_100ml,
             source_field=rec.source_field,
             raw_text=rec.raw_text,
             confidence=rec.confidence,

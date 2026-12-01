@@ -12,7 +12,7 @@ const FAQ_ITEMS = [
     id: 'faq-scoring',
     question: 'How are NutriLens Health Grades (A–E) and scores calculated?',
     answer:
-      'In this frontend prototype, products receive a 0–100 score mapped into five visual grades (A: 88–100, B: 80–87, C: 65–79, D: 50–64, E: 0–49) alongside a 1–4 food processing tier and traffic-light nutrient levels for Fat, Saturated Fat, Sugars, and Sodium. In the planned production backend, a Python Machine Learning model will evaluate OCR-extracted labels.',
+      'NutriLens reads the nutrition label, normalizes it to a comparable per-100 g or per-100 ml basis, and evaluates fat, saturated fat, sugars, and sodium. The resulting 0–100 score maps to five grades: A (88–100), B (80–87), C (65–79), D (50–64), and E (0–49). High sugar is weighted strongly, so a full-sugar drink cannot receive a mid-range grade just because fat and sodium are low. A score is withheld when too little label data is readable.',
   },
   {
     id: 'faq-personalized',

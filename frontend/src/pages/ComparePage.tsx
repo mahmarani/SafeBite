@@ -342,6 +342,7 @@ export function ComparePage() {
                         <ProductVisual
                           visualType={product.visualType}
                           imageUrl={product.imageUrl}
+                          thumbnailUrl={product.thumbnailUrl}
                           productName={product.productName}
                           size="md"
                         />

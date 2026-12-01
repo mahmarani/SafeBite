@@ -51,23 +51,25 @@ export const HEALTH_GOAL_OPTIONS = [
   'Balanced nutrition',
 ] as const;
 
-export const DEFAULT_HEALTH_PROFILE: HealthProfile = {
-  personal: {
-    fullName: 'Claire Bennett',
-    age: '34',
-    gender: 'Female',
-    heightCm: '168',
-    weightKg: '62',
-    activityLevel: 'Moderately Active',
-  },
-  medicalConditions: ['High blood pressure'],
-  customMedicalConditions: [],
-  allergies: ['Peanuts', 'Tree nuts'],
-  customAllergies: [],
-  dietaryPreferences: ['Low sugar', 'Low sodium'],
-  healthGoals: ['Heart health', 'Sugar reduction', 'Balanced nutrition'],
-  updatedAt: '2026-11-15T09:30:00.000Z',
-};
+export function createEmptyHealthProfile(fullName = ''): HealthProfile {
+  return {
+    personal: {
+      fullName,
+      age: '',
+      gender: '',
+      heightCm: '',
+      weightKg: '',
+      activityLevel: 'Moderately Active',
+    },
+    medicalConditions: [],
+    customMedicalConditions: [],
+    allergies: [],
+    customAllergies: [],
+    dietaryPreferences: [],
+    healthGoals: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   notifications: {

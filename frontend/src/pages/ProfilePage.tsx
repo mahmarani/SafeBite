@@ -93,7 +93,7 @@ export function ProfilePage() {
     }));
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateHealthProfile(draft);
     setErrors(validation);
@@ -107,12 +107,20 @@ export function ProfilePage() {
       return;
     }
 
-    updateHealthProfile(draft);
-    showToast({
-      type: 'success',
-      title: 'Health profile saved',
-      description: 'Product analyses and personalized warnings now reflect your updated profile.',
-    });
+    try {
+      await updateHealthProfile(draft);
+      showToast({
+        type: 'success',
+        title: 'Health profile saved',
+        description: 'Product analyses and personalized warnings now reflect your updated profile.',
+      });
+    } catch (error) {
+      showToast({
+        type: 'error',
+        title: 'Could not save health profile',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      });
+    }
   };
 
   const handleCancel = () => {
@@ -177,7 +185,7 @@ export function ProfilePage() {
                 Personal Information
               </h2>
               <p className="text-[13px] text-[#6A6057] mt-0.5">
-                Baseline biometric and activity details stored locally on your device.
+                Baseline biometric and activity details saved privately to your account.
               </p>
             </div>
             {bmiValue && (
@@ -458,7 +466,7 @@ export function ProfilePage() {
             <span>
               {isDirty
                 ? 'You have unsaved health profile updates.'
-                : 'All health profile changes are saved locally.'}
+                : 'All health profile changes are saved to your account.'}
             </span>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">

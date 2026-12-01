@@ -16,6 +16,7 @@ export function RecentAnalysisRow({ product }: { product: ProductAnalysis }) {
         <ProductVisual
           visualType={product.visualType}
           imageUrl={product.imageUrl}
+          thumbnailUrl={product.thumbnailUrl}
           productName={product.productName}
           size="sm"
         />

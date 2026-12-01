@@ -21,8 +21,9 @@ export function RegisterPage() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -36,7 +37,9 @@ export function RegisterPage() {
     setErrors(validation);
     if (Object.keys(validation).length > 0) return;
 
-    const result = register({ fullName, email, password });
+    setIsSubmitting(true);
+    const result = await register({ fullName, email, password });
+    setIsSubmitting(false);
     if (!result.ok) {
       setFormError(result.error || 'Could not create account.');
       return;
@@ -260,8 +263,8 @@ export function RegisterPage() {
               </div>
 
               <div className="pt-1">
-                <Button type="submit" variant="primary" fullWidth>
-                  Create Account
+                <Button type="submit" variant="primary" fullWidth disabled={isSubmitting}>
+                  {isSubmitting ? 'Creating Account…' : 'Create Account'}
                 </Button>
               </div>
             </form>

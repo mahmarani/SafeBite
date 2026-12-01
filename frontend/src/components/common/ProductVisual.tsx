@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
+import { resolveMediaUrl } from '../../services/authService';
 import { ProductVisualType } from '../../types';
 
 interface ProductVisualProps {
   visualType: ProductVisualType;
   imageUrl?: string | null;
+  thumbnailUrl?: string | null;
   productName: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
@@ -126,20 +128,29 @@ function FoodPackagingArtwork({ type }: { type: ProductVisualType }) {
 export function ProductVisual({
   visualType,
   imageUrl,
+  thumbnailUrl,
   productName,
   size = 'md',
   className = '',
 }: ProductVisualProps) {
+  const preferredUrl = size === 'lg' ? (imageUrl ?? thumbnailUrl) : (thumbnailUrl ?? imageUrl);
+  const resolvedSrc = resolveMediaUrl(preferredUrl);
   const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedSrc]);
 
   return (
     <div
       className={`overflow-hidden border border-[#E8E1D5] bg-[#F6F1E8] shrink-0 flex items-center justify-center ${SIZE_CLASSES[size]} ${className}`}
     >
-      {imageUrl && !imageError ? (
+      {resolvedSrc && !imageError ? (
         <img
-          src={imageUrl}
+          src={resolvedSrc}
           alt={productName}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImageError(true)}
           className="w-full h-full object-cover"

@@ -24,7 +24,6 @@ from backend.api.contracts import (
     ProductCategory,
 )
 from backend.services.food.kmeans_scoring import (
-    predict_nutriscore_kmeans,
     predict_processing_tier_kmeans,
 )
 from backend.services.food.nutrition import detect_nutrition_basis, extract_display_nutrition_fields
@@ -55,7 +54,7 @@ NON_INGREDIENT_PROSE_RE = re.compile(
 NON_INGREDIENT_SINGLE_WORDS = {
     "a", "an", "and", "are", "based", "by", "for", "from", "in", "of",
     "on", "or", "the", "to", "your", "percent", "calories", "sodium",
-    "potassium", "protein", "fiber", "fibre", "sugar", "fat",
+    "potassium", "protein", "fiber", "fibre", "fat",
 }
 INGREDIENT_MIN_CONFIDENCE = 0.65
 
@@ -190,16 +189,39 @@ def _compute_health_score(
     nutrient_levels: Dict[str, str],
     additives: Sequence[str],
 ) -> tuple[Optional[float], str]:
-    known_levels = [lvl for lvl in nutrient_levels.values() if lvl in ("low", "moderate", "high")]
-    if len(known_levels) < 2:
+    """Compute an explainable label score only from sufficiently complete inputs."""
+    score_critical_nutrients = {
+        "total_fat_g",
+        "saturated_fat_g",
+        "sugars_g",
+        "sodium_mg",
+    }
+    known_levels = {
+        nutrient: level
+        for nutrient, level in nutrient_levels.items()
+        if nutrient in score_critical_nutrients and level in ("low", "moderate", "high")
+    }
+    # Two fields can make a product look deceptively healthy.  Require at least
+    # three of the four score-critical nutrients before showing a grade.
+    if len(known_levels) < 3:
         return None, "Unknown"
 
-    score = 88.0
-    for lvl in known_levels:
-        if lvl == "high":
-            score -= 16.0
-        elif lvl == "moderate":
-            score -= 7.0
+    # Sugar and saturated fat carry larger deductions than total fat/sodium;
+    # this prevents a sugary drink with low fat and sodium from scoring as a
+    # healthy product.  Values are derived solely from the displayed traffic
+    # levels and remain visible in the API response.
+    penalties = {
+        "total_fat_g": {"low": 0.0, "moderate": 6.0, "high": 12.0},
+        "saturated_fat_g": {"low": 0.0, "moderate": 10.0, "high": 20.0},
+        # A high-sugar flag is intentionally decisive.  In particular, a
+        # full-sugar soft drink has low fat and sodium but must not receive a
+        # mid-range score simply because those two fields are green.
+        "sugars_g": {"low": 0.0, "moderate": 20.0, "high": 52.0},
+        "sodium_mg": {"low": 0.0, "moderate": 8.0, "high": 15.0},
+    }
+    score = 100.0
+    for nutrient, level in known_levels.items():
+        score -= penalties.get(nutrient, {}).get(level, 0.0)
     score -= min(15.0, len(additives) * 4.0)
     clamped = round(max(0.0, min(100.0, score)), 1)
 
@@ -222,6 +244,17 @@ def _score_to_grade(score: Optional[float]) -> Optional[HealthGrade]:
     if score >= 50.0:
         return "D"
     return "E"
+
+
+def _grade_to_health_status(grade: Optional[HealthGrade]) -> str:
+    """Keep the status label semantically aligned with the displayed A–E grade."""
+    if grade in ("A", "B"):
+        return "Healthy"
+    if grade == "C":
+        return "Moderate"
+    if grade in ("D", "E"):
+        return "Requires attention"
+    return "Unknown"
 
 
 def _level_to_tier(level: str) -> Optional[int]:
@@ -286,11 +319,8 @@ def build_product_analysis(
     formatted_allergens = [a.title() for a in risk_result.detected_allergens]
 
     # Per-100g features for K-Means Nutri-Score & Processing Tier prediction
-    kcal_100g = _scale_optional_to_100g(nutrition.calories, basis, serving_size_g)
     fiber_100g = _scale_optional_to_100g(nutrition.fiberG, basis, serving_size_g) or 0.0
-    protein_100g = _scale_optional_to_100g(nutrition.proteinG, basis, serving_size_g) or 0.0
     fat_100g = parsed["total_fat_g"].value_per_100g if "total_fat_g" in parsed else None
-    sat_fat_100g = parsed["saturated_fat_g"].value_per_100g if "saturated_fat_g" in parsed else None
     sugars_100g = parsed["sugars_g"].value_per_100g if "sugars_g" in parsed else None
     sodium_100g = parsed["sodium_mg"].value_per_100g if "sodium_mg" in parsed else None
 
@@ -308,25 +338,18 @@ def build_product_analysis(
         processing_level = _compute_processing_level(ingredient_items, risk_result.detected_additives)
         processing_tier = _level_to_tier(processing_level)
 
-    kmeans_ns = predict_nutriscore_kmeans(
-        energy_kcal_100g=kcal_100g,
-        saturated_fat_g_100g=sat_fat_100g,
-        sugars_g_100g=sugars_100g,
-        sodium_mg_100g=sodium_100g,
-        fiber_g_100g=fiber_100g,
-        proteins_g_100g=protein_100g,
-    )
-    # Keep the displayed numeric score grounded in the risk engine's nutrient
-    # levels and additive findings. K-Means supplies the categorical grade when
-    # its required nutrition inputs are available; otherwise derive grade from
-    # the rule-based score so missing model inputs remain supported.
-    health_score, health_status = _compute_health_score(
+    # Score, status, and grade must describe the same assessment.  Previously,
+    # the numeric score came from traffic-light rules while the grade came from
+    # an unrelated nearest K-Means cluster, which could show (for example) a
+    # healthy score beside a D/E grade.  K-Means remains available for offline
+    # experimentation, but the user-facing result is now wholly traceable to
+    # the nutrient levels and additive findings returned with this scan.
+    health_score, _ = _compute_health_score(
         risk_result.nutrient_levels,
         risk_result.detected_additives,
     )
-    health_grade: Optional[HealthGrade] = (
-        kmeans_ns.grade if kmeans_ns.grade is not None else _score_to_grade(health_score)
-    )
+    health_grade = _score_to_grade(health_score)
+    health_status = _grade_to_health_status(health_grade)
 
     unknown_nutrients = [k for k, v in risk_result.nutrient_levels.items() if v == "unknown"]
     pipeline_status = "partial" if unknown_nutrients or not ingredient_items else "complete"

@@ -7,9 +7,9 @@ from datetime import datetime, timezone
 import time
 import uuid
 from typing import Annotated, Literal, Optional
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from backend.api.contracts import (
     AnalysisError,
     IngredientItem,
@@ -18,9 +18,57 @@ from backend.api.contracts import (
     PreparedImageInfo,
     ProductAnalysis,
 )
-from backend.api.image_input import ImageInputError, MAX_IMAGE_BYTES, prepare_uploaded_image
+from backend.api.db import get_database
+from backend.api.image_input import (
+    ImageInputError,
+    MAX_IMAGE_BYTES,
+    prepare_storage_variants,
+    prepare_uploaded_image,
+)
+from backend.api.image_store import (
+    build_scan_image_key,
+    get_image_store,
+    verify_signed_media_url,
+)
 from backend.api.observability import log_stage
 from backend.api.orchestrator import build_product_analysis
+from backend.api.auth import (
+    AccountUpdateRequest,
+    AuthResponse,
+    LoginRequest,
+    PasswordChangeRequest,
+    RegisterRequest,
+    UserResponse,
+    change_current_password,
+    delete_current_user,
+    get_current_user,
+    get_optional_current_user,
+    login_account,
+    register_account,
+    update_current_user,
+)
+from backend.api.user_data import (
+    BookmarkRequest,
+    BookmarkResponse,
+    BulkAnalysesRequest,
+    CompareSelectionRequest,
+    HealthProfileModel,
+    UserPreferencesModel,
+    UserWorkspaceResponse,
+    bulk_save_user_analyses,
+    clear_user_analyses,
+    delete_user_analysis,
+    get_user_health_profile,
+    get_user_preferences,
+    get_user_workspace,
+    list_user_analyses,
+    reset_user_health_profile,
+    save_user_analysis,
+    set_analysis_bookmark,
+    update_compare_selection,
+    update_user_health_profile,
+    update_user_preferences,
+)
 from backend.services.food.risk_engine import evaluate_risk_rules, normalize_extracted_entities
 from backend.services.language.service import run_correction_and_tokenization, run_ner_after_correction
 from backend.services.ocr.service import OcrProviderUnavailableError, UnreadableLabelError, run_ocr_pipeline
@@ -78,6 +126,142 @@ def root():
     }
 
 
+@app.post("/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED, tags=["authentication"])
+def register(payload: RegisterRequest):
+    """Create a local MongoDB account and return a seven-day bearer token."""
+    return register_account(payload)
+
+
+@app.post("/auth/login", response_model=AuthResponse, tags=["authentication"])
+def login(payload: LoginRequest):
+    """Authenticate an existing account."""
+    return login_account(payload)
+
+
+@app.get("/auth/me", response_model=UserResponse, tags=["authentication"])
+def get_me(current_user: dict = Depends(get_current_user)):
+    return UserResponse(id=str(current_user["_id"]), full_name=current_user["full_name"], email=current_user["email"], created_at=current_user["created_at"])
+
+
+@app.put("/auth/me", response_model=UserResponse, tags=["authentication"])
+def update_me(payload: AccountUpdateRequest, current_user: dict = Depends(get_current_user)):
+    return update_current_user(current_user, payload)
+
+
+@app.put("/auth/me/password", status_code=status.HTTP_204_NO_CONTENT, tags=["authentication"])
+def change_password(payload: PasswordChangeRequest, current_user: dict = Depends(get_current_user)):
+    change_current_password(current_user, payload)
+
+
+@app.delete("/auth/me", status_code=status.HTTP_204_NO_CONTENT, tags=["authentication"])
+def delete_me(current_user: dict = Depends(get_current_user)):
+    delete_current_user(current_user)
+
+
+@app.get("/me/workspace", response_model=UserWorkspaceResponse, tags=["personalization"])
+def get_workspace(current_user: dict = Depends(get_current_user)):
+    """Return the authenticated user's profile, preferences, analyses, bookmarks, and compare IDs."""
+    return get_user_workspace(current_user)
+
+
+@app.get("/me/profile", response_model=HealthProfileModel, tags=["personalization"])
+def get_profile(current_user: dict = Depends(get_current_user)):
+    return get_user_health_profile(current_user)
+
+
+@app.put("/me/profile", response_model=HealthProfileModel, tags=["personalization"])
+def put_profile(payload: HealthProfileModel, current_user: dict = Depends(get_current_user)):
+    return update_user_health_profile(current_user, payload)
+
+
+@app.post("/me/profile/reset", response_model=HealthProfileModel, tags=["personalization"])
+def post_profile_reset(current_user: dict = Depends(get_current_user)):
+    return reset_user_health_profile(current_user)
+
+
+@app.get("/me/preferences", response_model=UserPreferencesModel, tags=["personalization"])
+def get_preferences(current_user: dict = Depends(get_current_user)):
+    return get_user_preferences(current_user)
+
+
+@app.put("/me/preferences", response_model=UserPreferencesModel, tags=["personalization"])
+def put_preferences(payload: UserPreferencesModel, current_user: dict = Depends(get_current_user)):
+    return update_user_preferences(current_user, payload)
+
+
+@app.put("/me/compare", response_model=CompareSelectionRequest, tags=["personalization"])
+def put_compare(payload: CompareSelectionRequest, current_user: dict = Depends(get_current_user)):
+    pair = update_compare_selection(current_user, payload.compareIds)
+    return CompareSelectionRequest(compareIds=pair)
+
+
+@app.get("/me/analyses", response_model=list[ProductAnalysis], tags=["personalization"])
+def get_analyses(current_user: dict = Depends(get_current_user)):
+    analyses, _ = list_user_analyses(current_user)
+    return analyses
+
+
+@app.post("/me/analyses", response_model=ProductAnalysis, status_code=status.HTTP_201_CREATED, tags=["personalization"])
+def create_analysis(payload: ProductAnalysis, current_user: dict = Depends(get_current_user)):
+    return save_user_analysis(str(current_user["_id"]), payload)
+
+
+@app.post("/me/analyses/bulk", response_model=UserWorkspaceResponse, tags=["personalization"])
+def bulk_create_analyses(payload: BulkAnalysesRequest, current_user: dict = Depends(get_current_user)):
+    bulk_save_user_analyses(current_user, payload)
+    return get_user_workspace(current_user)
+
+
+@app.put("/me/analyses/{analysis_id}/bookmark", response_model=BookmarkResponse, tags=["personalization"])
+def update_bookmark(analysis_id: str, payload: BookmarkRequest, current_user: dict = Depends(get_current_user)):
+    return set_analysis_bookmark(current_user, analysis_id, payload.saved)
+
+
+@app.delete("/me/analyses/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["personalization"])
+def remove_analysis(analysis_id: str, current_user: dict = Depends(get_current_user)):
+    delete_user_analysis(current_user, analysis_id)
+
+
+@app.delete("/me/analyses", status_code=status.HTTP_204_NO_CONTENT, tags=["personalization"])
+def remove_all_analyses(current_user: dict = Depends(get_current_user)):
+    clear_user_analyses(current_user)
+
+
+@app.get("/media/scans/{scan_id}/{variant}", tags=["media"])
+def get_scan_media(
+    scan_id: str,
+    variant: Literal["full", "thumb"],
+    uid: str = Query(..., min_length=1),
+    exp: int = Query(...),
+    sig: str = Query(..., min_length=1),
+):
+    """Serve a user's stored scan image via short-lived HMAC-signed URLs."""
+    if not verify_signed_media_url(uid, scan_id, variant, exp, sig):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired media signature.")
+
+    doc = get_database()["analyses"].find_one({"user_id": uid, "scanId": scan_id})
+    storage = doc.get("image_storage") if isinstance(doc, dict) else None
+    key_field = "fullKey" if variant == "full" else "thumbKey"
+    key = storage.get(key_field) if isinstance(storage, dict) else None
+    if not isinstance(key, str) or not key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan image not found.")
+
+    stored = get_image_store().get(key)
+    if stored is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan image not found.")
+
+    data, mime_type = stored
+    return Response(
+        content=data,
+        media_type=mime_type,
+        headers={
+            "Cache-Control": "private, max-age=600",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
+
+
 @app.post(
     "/analyze",
     response_model=PipelineResult,
@@ -95,6 +279,7 @@ async def analyze_food_label(
     brand: Annotated[Optional[str], Form()] = None,
     category: Annotated[Optional[str], Form()] = None,
     include_health_profile: Annotated[bool, Form()] = False,
+    current_user: dict | None = Depends(get_optional_current_user),
 ):
     """
     Validates, normalizes, extracts OCR text & sections, runs MLM correction,
@@ -274,6 +459,50 @@ async def analyze_food_label(
         risk_result=risk_res,
     )
     log_stage(scan_id, "risk", risk_started)
+
+    if current_user is not None:
+        uid = str(current_user["_id"])
+        prefs = get_user_preferences(current_user)
+        effective_scan_id = product_analysis.scanId or scan_id
+        if product_analysis.scanId is None:
+            product_analysis = product_analysis.model_copy(update={"scanId": effective_scan_id})
+
+        image_storage_meta: dict | None = None
+        uploaded_keys: list[str] = []
+        if prefs.privacy.saveScanImagesLocally:
+            variants = prepare_storage_variants(contents)
+            store = get_image_store()
+            full_key = build_scan_image_key(uid, effective_scan_id, "full")
+            thumb_key = build_scan_image_key(uid, effective_scan_id, "thumb")
+            base_meta = {"user_id": uid, "scan_id": effective_scan_id, "sha256": variants.sha256}
+            store.put(full_key, variants.full_bytes, variants.mime_type, {**base_meta, "variant": "full"})
+            uploaded_keys.append(full_key)
+            store.put(thumb_key, variants.thumb_bytes, variants.mime_type, {**base_meta, "variant": "thumb"})
+            uploaded_keys.append(thumb_key)
+            image_storage_meta = {
+                "provider": store.provider_name,
+                "scanId": effective_scan_id,
+                "fullKey": full_key,
+                "thumbKey": thumb_key,
+                "mimeType": variants.mime_type,
+                "width": variants.width,
+                "height": variants.height,
+                "sizeBytes": len(variants.full_bytes),
+                "sha256": variants.sha256,
+            }
+
+        try:
+            product_analysis = save_user_analysis(
+                uid,
+                product_analysis,
+                image_storage=image_storage_meta,
+            )
+        except Exception:
+            if uploaded_keys:
+                store = get_image_store()
+                for key in uploaded_keys:
+                    store.delete(key)
+            raise
 
     return PipelineResult(
         scan_id=scan_id,

@@ -15,6 +15,12 @@
         "medium_max": 17.5,
         "high_min": 17.5
       },
+      "drink_cutoffs": {
+        "low_max": 1.5,
+        "medium_max": 8.75,
+        "high_min": 8.75
+      },
+      "drink_portion_high": 10.5,
       "source": {
         "title": "Guide to creating a front of pack (FoP) nutrition label for pre-packed products sold through retail outlets",
         "url": "https://www.gov.uk/government/publications/front-of-pack-nutrition-labelling-guidance",
@@ -33,6 +39,12 @@
         "medium_max": 5.0,
         "high_min": 5.0
       },
+      "drink_cutoffs": {
+        "low_max": 0.75,
+        "medium_max": 2.5,
+        "high_min": 2.5
+      },
+      "drink_portion_high": 3.0,
       "source": {
         "title": "Guide to creating a front of pack (FoP) nutrition label for pre-packed products sold through retail outlets",
         "url": "https://www.gov.uk/government/publications/front-of-pack-nutrition-labelling-guidance",
@@ -51,6 +63,12 @@
         "medium_max": 22.5,
         "high_min": 22.5
       },
+      "drink_cutoffs": {
+        "low_max": 2.5,
+        "medium_max": 11.25,
+        "high_min": 11.25
+      },
+      "drink_portion_high": 13.5,
       "source": {
         "title": "Guide to creating a front of pack (FoP) nutrition label for pre-packed products sold through retail outlets",
         "url": "https://www.gov.uk/government/publications/front-of-pack-nutrition-labelling-guidance",
@@ -69,6 +87,12 @@
         "medium_max": 600.0,
         "high_min": 600.0
       },
+      "drink_cutoffs": {
+        "low_max": 120.0,
+        "medium_max": 300.0,
+        "high_min": 300.0
+      },
+      "drink_portion_high": 360.0,
       "source": {
         "title": "Guide to creating a front of pack (FoP) nutrition label for pre-packed products sold through retail outlets",
         "url": "https://www.gov.uk/government/publications/front-of-pack-nutrition-labelling-guidance",

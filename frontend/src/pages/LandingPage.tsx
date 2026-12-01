@@ -7,7 +7,7 @@ import {
   ScanLine,
   ShieldCheck,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import {
   HealthGradeScale,
@@ -17,8 +17,6 @@ import { MedicalDisclaimer } from '../components/common/MedicalDisclaimer';
 import { ProductVisual } from '../components/common/ProductVisual';
 import { IngredientCategoryBadge } from '../components/common/StatusBadge';
 import { PublicLayout } from '../components/layout/PublicLayout';
-import { useAuth } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
 import { INITIAL_MOCK_PRODUCTS } from '../data/mockProducts';
 import {
   getGradeMeta,
@@ -33,27 +31,12 @@ const PREVIEW_PRODUCTS = [
 ];
 
 export function LandingPage() {
-  const { isAuthenticated, loginDemo } = useAuth();
-  const { showToast } = useToast();
-  const navigate = useNavigate();
   const [previewIdx, setPreviewIdx] = useState(0);
 
   const previewProduct = PREVIEW_PRODUCTS[previewIdx];
   const gradeMeta = getGradeMeta(previewProduct.healthScore);
   const procMeta = getProcessingTier(previewProduct.processingLevel);
   const trafficItems = getNutrientTrafficLights(previewProduct.nutrition);
-
-  const handleTryDemo = () => {
-    if (!isAuthenticated) {
-      loginDemo();
-      showToast({
-        type: 'success',
-        title: 'Demo session ready',
-        description: 'Signed in as Claire Bennett with 8 sample product analyses.',
-      });
-    }
-    navigate('/dashboard');
-  };
 
   return (
     <PublicLayout>
@@ -74,17 +57,15 @@ export function LandingPage() {
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Button variant="primary" size="lg" onClick={handleTryDemo}>
-                <span>{isAuthenticated ? 'Go to Dashboard' : 'Explore Demo Workspace'}</span>
-                <ArrowRight className="w-4 h-4" strokeWidth={2} />
-              </Button>
-              {!isAuthenticated && (
-                <Link to="/register">
-                  <Button variant="secondary" size="lg">
-                    <span>Create Free Account</span>
-                  </Button>
-                </Link>
-              )}
+              <Link to="/register">
+                <Button variant="primary" size="lg">
+                  <span>Create Your Account</span>
+                  <ArrowRight className="w-4 h-4" strokeWidth={2} />
+                </Button>
+              </Link>
+              <Link to="/login">
+                <Button variant="secondary" size="lg">Sign In</Button>
+              </Link>
             </div>
 
             {/* Vivid Grade Scale Legend */}
@@ -365,25 +346,27 @@ export function LandingPage() {
               Ready to evaluate your pantry with instant clarity?
             </h2>
             <p className="mt-1.5 text-[14px] text-[#5C534A]">
-              Jump straight into the interactive workspace with 8 pre-analyzed everyday foods or
-              create a custom account to personalize your profile.
+              Create an account to scan labels, explore the interactive workspace, and personalize
+              your profile.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-4 text-[13px] font-medium text-[#1F1A17]">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-[#1D7A46]" strokeWidth={2} />
-                No external accounts required
+                Local MongoDB account storage
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-[#1D7A46]" strokeWidth={2} />
-                Local session persistence
+                Secure password hashing
               </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <Button variant="primary" size="lg" onClick={handleTryDemo}>
-              <span>Launch Demo Workspace</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={2} />
-            </Button>
+            <Link to="/register">
+              <Button variant="primary" size="lg">
+                <span>Create Your Account</span>
+                <ArrowRight className="w-4 h-4" strokeWidth={2} />
+              </Button>
+            </Link>
           </div>
         </div>
 

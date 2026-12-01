@@ -16,3 +16,7 @@ pytest
 httpx
 seqeval
 jiwer
+pymongo
+bcrypt
+PyJWT
+email-validator

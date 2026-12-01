@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -69,6 +69,11 @@ export function SettingsPage() {
 
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [email, setEmail] = useState(user?.email || '');
+
+  useEffect(() => {
+    setFullName(user?.fullName || '');
+    setEmail(user?.email || '');
+  }, [user?.fullName, user?.email]);
   const [accountErrors, setAccountErrors] = useState<ValidationErrors>({});
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -80,7 +85,7 @@ export function SettingsPage() {
     null | 'reset-profile' | 'clear-history' | 'delete-account'
   >(null);
 
-  const handleAccountSubmit = (e: React.FormEvent) => {
+  const handleAccountSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: ValidationErrors = {};
     if (!fullName.trim()) errs.fullName = 'Full name is required.';
@@ -89,7 +94,7 @@ export function SettingsPage() {
     setAccountErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const result = updateAccount({ fullName, email });
+    const result = await updateAccount({ fullName, email });
     if (!result.ok) {
       showToast({
         type: 'error',
@@ -106,7 +111,7 @@ export function SettingsPage() {
     });
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validatePasswordChange({
       currentPassword,
@@ -116,7 +121,7 @@ export function SettingsPage() {
     setPasswordErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    const result = changePassword(currentPassword, newPassword);
+    const result = await changePassword(currentPassword, newPassword);
     if (!result.ok) {
       setPasswordErrors({ currentPassword: result.error || 'Incorrect password.' });
       return;
@@ -128,33 +133,59 @@ export function SettingsPage() {
     showToast({
       type: 'success',
       title: 'Password updated',
-      description: 'Your local prototype password has been updated.',
+      description: 'Your password has been updated securely.',
     });
   };
 
-  const handleConfirmedAction = () => {
-    if (confirmModal === 'reset-profile') {
-      resetHealthProfile();
+  const savePrefs = async (next: typeof preferences, label: string) => {
+    try {
+      await updatePreferences(next);
+      showToast({ type: 'success', title: label });
+    } catch (error) {
       showToast({
-        type: 'info',
-        title: 'Health profile cleared',
-        description: 'All allergies, conditions, and dietary selections were reset.',
+        type: 'error',
+        title: 'Could not save preference',
+        description: error instanceof Error ? error.message : 'Please try again.',
       });
-    } else if (confirmModal === 'clear-history') {
-      clearAllAnalyses();
+    }
+  };
+
+  const handleConfirmedAction = async () => {
+    try {
+      if (confirmModal === 'reset-profile') {
+        await resetHealthProfile();
+        showToast({
+          type: 'info',
+          title: 'Health profile cleared',
+          description: 'All allergies, conditions, and dietary selections were reset.',
+        });
+      } else if (confirmModal === 'clear-history') {
+        await clearAllAnalyses();
+        showToast({
+          type: 'info',
+          title: 'Analysis history cleared',
+          description: 'All scanned product records have been removed.',
+        });
+      } else if (confirmModal === 'delete-account') {
+        const result = await deleteAccount();
+        if (!result.ok) {
+          showToast({ type: 'error', title: 'Could not delete account', description: result.error });
+          setConfirmModal(null);
+          return;
+        }
+        showToast({
+          type: 'info',
+          title: 'Account deleted',
+          description: 'Your account, health profile, and analysis history have been erased.',
+        });
+        navigate('/login', { replace: true });
+      }
+    } catch (error) {
       showToast({
-        type: 'info',
-        title: 'Analysis history cleared',
-        description: 'All scanned product records have been removed.',
+        type: 'error',
+        title: 'Action failed',
+        description: error instanceof Error ? error.message : 'Please try again.',
       });
-    } else if (confirmModal === 'delete-account') {
-      deleteAccount();
-      showToast({
-        type: 'info',
-        title: 'Account deleted',
-        description: 'Your local NutriLens session and stored data have been erased.',
-      });
-      navigate('/login', { replace: true });
     }
     setConfirmModal(null);
   };
@@ -253,7 +284,7 @@ export function SettingsPage() {
                 Change Password
               </h2>
               <p className="text-[12px] text-[#6A6057]">
-                Frontend password update simulation (demo account default is demo1234).
+                Your password is stored securely and never returned to the browser.
               </p>
             </div>
           </div>
@@ -367,37 +398,43 @@ export function SettingsPage() {
                 label="Allergen conflict alerts"
                 description="Highlight high-priority banner warnings when scanned labels match listed allergies."
                 checked={preferences.notifications.allergenAlerts}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    notifications: { ...preferences.notifications, allergenAlerts: val },
-                  });
-                  showToast({ type: 'success', title: 'Notification preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      notifications: { ...preferences.notifications, allergenAlerts: val },
+                    },
+                    'Notification preference saved'
+                  )
+                }
               />
               <ToggleRow
                 label="Weekly nutrition digest"
                 description="Summarize average pantry grades and sodium/sugar trends once per week."
                 checked={preferences.notifications.weeklySummary}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    notifications: { ...preferences.notifications, weeklySummary: val },
-                  });
-                  showToast({ type: 'success', title: 'Notification preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      notifications: { ...preferences.notifications, weeklySummary: val },
+                    },
+                    'Notification preference saved'
+                  )
+                }
               />
               <ToggleRow
                 label="Comparison recommendations"
                 description="Suggest healthier alternatives when viewing products in the D–E tier."
                 checked={preferences.notifications.comparisonTips}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    notifications: { ...preferences.notifications, comparisonTips: val },
-                  });
-                  showToast({ type: 'success', title: 'Notification preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      notifications: { ...preferences.notifications, comparisonTips: val },
+                    },
+                    'Notification preference saved'
+                  )
+                }
               />
             </div>
           </section>
@@ -415,37 +452,43 @@ export function SettingsPage() {
                 label="Apply health profile by default"
                 description="Pre-check personalized health profile evaluation on the product scanner."
                 checked={preferences.privacy.applyProfileByDefault}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    privacy: { ...preferences.privacy, applyProfileByDefault: val },
-                  });
-                  showToast({ type: 'success', title: 'Privacy preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      privacy: { ...preferences.privacy, applyProfileByDefault: val },
+                    },
+                    'Privacy preference saved'
+                  )
+                }
               />
               <ToggleRow
-                label="Store uploaded label previews locally"
-                description="Keep label image thumbnails in browser storage for your analysis history."
+                label="Save uploaded label images in history"
+                description="Store compressed label photos and thumbnails privately with your account across devices."
                 checked={preferences.privacy.saveScanImagesLocally}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    privacy: { ...preferences.privacy, saveScanImagesLocally: val },
-                  });
-                  showToast({ type: 'success', title: 'Privacy preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      privacy: { ...preferences.privacy, saveScanImagesLocally: val },
+                    },
+                    'Privacy preference saved'
+                  )
+                }
               />
               <ToggleRow
                 label="Opt in to anonymized model feedback"
                 description="Placeholder preference for future ML accuracy improvements (no data sent now)."
                 checked={preferences.privacy.anonymizedTelemetryOptIn}
-                onChange={(val) => {
-                  updatePreferences({
-                    ...preferences,
-                    privacy: { ...preferences.privacy, anonymizedTelemetryOptIn: val },
-                  });
-                  showToast({ type: 'success', title: 'Privacy preference saved' });
-                }}
+                onChange={(val) =>
+                  void savePrefs(
+                    {
+                      ...preferences,
+                      privacy: { ...preferences.privacy, anonymizedTelemetryOptIn: val },
+                    },
+                    'Privacy preference saved'
+                  )
+                }
               />
             </div>
           </section>
@@ -460,7 +503,7 @@ export function SettingsPage() {
                 Data Management
               </h2>
               <p className="text-[12px] text-[#6A6057]">
-                Control your health profile data, analysis records, and local account.
+                Control your health profile data, analysis records, and account.
               </p>
             </div>
           </div>
@@ -495,7 +538,7 @@ export function SettingsPage() {
                 <p className="text-[14px] font-semibold text-[#1F1A17]">Clear analysis history</p>
                 <p className="text-[12px] text-[#6A6057]">
                   Permanently remove all {stats.totalScanned} scanned product record
-                  {stats.totalScanned === 1 ? '' : 's'} from local storage.
+                  {stats.totalScanned === 1 ? '' : 's'} from your account history.
                 </p>
               </div>
               <Button
@@ -514,8 +557,8 @@ export function SettingsPage() {
               <div>
                 <p className="text-[14px] font-bold text-[#9B1F1B]">Delete account</p>
                 <p className="text-[12px] text-[#5C534A]">
-                  Remove your mock account, health profile, preferences, and analysis history from
-                  this browser.
+                  Permanently delete your account, health profile, preferences, and analysis history
+                  from the database.
                 </p>
               </div>
               <Button
@@ -544,7 +587,7 @@ export function SettingsPage() {
       <Modal
         open={confirmModal === 'clear-history'}
         title="Clear all analysis history?"
-        description={`This will delete all ${stats.totalScanned} analyzed product records and bookmarks from your workspace.`}
+        description={`This will delete all ${stats.totalScanned} analyzed product records and bookmarks from your account.`}
         confirmLabel="Clear All History"
         confirmVariant="danger"
         onConfirm={handleConfirmedAction}
@@ -554,7 +597,7 @@ export function SettingsPage() {
       <Modal
         open={confirmModal === 'delete-account'}
         title="Delete your NutriLens account?"
-        description="This action permanently deletes your local account credentials, health profile, and product history, and signs you out immediately."
+        description="This action permanently deletes your account, health profile, preferences, and product history, and signs you out immediately."
         confirmLabel="Delete Account"
         confirmVariant="danger"
         onConfirm={handleConfirmedAction}

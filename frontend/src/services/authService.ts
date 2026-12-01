@@ -1,163 +1,133 @@
 import { UserAccount } from '../types';
 import { STORAGE_KEYS, storageService } from './storageService';
 
-interface StoredUserRecord extends UserAccount {
-  passwordHash: string;
-}
+export const API_BASE_URL = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://127.0.0.1:8000'
+).replace(/\/$/, '');
 
-const DEMO_USER: StoredUserRecord = {
-  id: 'usr-demo-claire',
-  fullName: 'Claire Bennett',
-  email: 'claire.bennett@nutrilens.demo',
-  passwordHash: 'demo1234',
-  createdAt: '2026-10-01T08:00:00.000Z',
-};
-
-function getUsers(): StoredUserRecord[] {
-  const existing = storageService.get<StoredUserRecord[]>(STORAGE_KEYS.USERS, []);
-  const hasDemo = existing.some(
-    (u) => u.email.toLowerCase() === DEMO_USER.email.toLowerCase()
-  );
-  if (!hasDemo) {
-    const seeded = [DEMO_USER, ...existing];
-    storageService.set(STORAGE_KEYS.USERS, seeded);
-    return seeded;
+export function resolveMediaUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('/media/')) {
+    return `${API_BASE_URL}${url}`;
   }
-  return existing;
+  return url;
 }
 
-function toPublicAccount(record: StoredUserRecord): UserAccount {
-  return {
-    id: record.id,
-    fullName: record.fullName,
-    email: record.email,
-    createdAt: record.createdAt,
-  };
+interface AuthSession {
+  token: string;
+  user: UserAccount;
+}
+interface ApiUser {
+  id: string;
+  full_name: string;
+  email: string;
+  created_at: string;
+}
+interface AuthApiResponse {
+  access_token: string;
+  user: ApiUser;
+}
+
+function toUserAccount(user: ApiUser): UserAccount {
+  return { id: user.id, fullName: user.full_name, email: user.email, createdAt: user.created_at };
+}
+
+function getSession(): AuthSession | null {
+  return storageService.get<AuthSession | null>(STORAGE_KEYS.SESSION, null);
+}
+
+export function authHeaders(): Record<string, string> {
+  const session = getSession();
+  return session ? { Authorization: `Bearer ${session.token}` } : {};
+}
+
+export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Make sure the SafeBite API is running.');
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.detail || 'Something went wrong. Please try again.');
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+function storeSession(response: AuthApiResponse): UserAccount {
+  const user = toUserAccount(response.user);
+  storageService.set(STORAGE_KEYS.SESSION, { token: response.access_token, user });
+  return user;
 }
 
 export const authService = {
   getCurrentUser(): UserAccount | null {
-    return storageService.get<UserAccount | null>(STORAGE_KEYS.SESSION, null);
+    return getSession()?.user || null;
   },
-
-  login(email: string, password: string): { user?: UserAccount; error?: string } {
-    const normalizedEmail = email.trim().toLowerCase();
-    const users = getUsers();
-    const found = users.find((u) => u.email.toLowerCase() === normalizedEmail);
-
-    if (!found) {
-      return {
-        error:
-          'No account found with that email. Try signing in with the demo account or create a new account.',
-      };
+  async restoreSession(): Promise<UserAccount | null> {
+    const session = getSession();
+    if (!session) return null;
+    try {
+      const apiUser = await apiRequest<ApiUser>('/auth/me', { headers: authHeaders() });
+      const user = toUserAccount(apiUser);
+      storageService.set(STORAGE_KEYS.SESSION, { ...session, user });
+      return user;
+    } catch {
+      storageService.remove(STORAGE_KEYS.SESSION);
+      return null;
     }
-
-    if (found.passwordHash !== password) {
-      return { error: 'Incorrect password. Please double-check and try again.' };
-    }
-
-    const account = toPublicAccount(found);
-    storageService.set(STORAGE_KEYS.SESSION, account);
-    return { user: account };
   },
-
-  loginDemo(): UserAccount {
-    getUsers();
-    const account = toPublicAccount(DEMO_USER);
-    storageService.set(STORAGE_KEYS.SESSION, account);
-    return account;
-  },
-
-  register(payload: {
-    fullName: string;
-    email: string;
-    password: string;
-  }): { user?: UserAccount; error?: string } {
-    const normalizedEmail = payload.email.trim().toLowerCase();
-    const users = getUsers();
-
-    if (users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
-      return { error: 'An account with this email address already exists.' };
-    }
-
-    const newUser: StoredUserRecord = {
-      id: `usr-${Date.now()}`,
-      fullName: payload.fullName.trim(),
-      email: normalizedEmail,
-      passwordHash: payload.password,
-      createdAt: new Date().toISOString(),
-    };
-
-    storageService.set(STORAGE_KEYS.USERS, [...users, newUser]);
-    const account = toPublicAccount(newUser);
-    storageService.set(STORAGE_KEYS.SESSION, account);
-    return { user: account };
-  },
-
-  updateAccount(
-    userId: string,
-    updates: { fullName: string; email: string }
-  ): { user?: UserAccount; error?: string } {
-    const normalizedEmail = updates.email.trim().toLowerCase();
-    const users = getUsers();
-
-    const duplicate = users.find(
-      (u) => u.id !== userId && u.email.toLowerCase() === normalizedEmail
+  async login(email: string, password: string): Promise<UserAccount> {
+    return storeSession(
+      await apiRequest<AuthApiResponse>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      })
     );
-    if (duplicate) {
-      return { error: 'That email address is already associated with another account.' };
-    }
-
-    let updatedRecord: StoredUserRecord | null = null;
-    const nextUsers = users.map((u) => {
-      if (u.id === userId) {
-        updatedRecord = {
-          ...u,
-          fullName: updates.fullName.trim(),
-          email: normalizedEmail,
-        };
-        return updatedRecord;
-      }
-      return u;
+  },
+  async register(payload: { fullName: string; email: string; password: string }): Promise<UserAccount> {
+    return storeSession(
+      await apiRequest<AuthApiResponse>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: payload.fullName,
+          email: payload.email,
+          password: payload.password,
+        }),
+      })
+    );
+  },
+  async updateAccount(updates: { fullName: string; email: string }): Promise<UserAccount> {
+    const apiUser = await apiRequest<ApiUser>('/auth/me', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ full_name: updates.fullName, email: updates.email }),
     });
-
-    if (!updatedRecord) {
-      return { error: 'Account record could not be located.' };
-    }
-
-    storageService.set(STORAGE_KEYS.USERS, nextUsers);
-    const account = toPublicAccount(updatedRecord);
-    storageService.set(STORAGE_KEYS.SESSION, account);
-    return { user: account };
+    const session = getSession();
+    const user = toUserAccount(apiUser);
+    if (session) storageService.set(STORAGE_KEYS.SESSION, { ...session, user });
+    return user;
   },
-
-  changePassword(
-    userId: string,
-    currentPassword: string,
-    newPassword: string
-  ): { ok: boolean; error?: string } {
-    const users = getUsers();
-    const target = users.find((u) => u.id === userId);
-    if (!target) return { ok: false, error: 'Account record not found.' };
-
-    if (target.passwordHash !== currentPassword) {
-      return { ok: false, error: 'Current password is incorrect.' };
-    }
-
-    const nextUsers = users.map((u) =>
-      u.id === userId ? { ...u, passwordHash: newPassword } : u
-    );
-    storageService.set(STORAGE_KEYS.USERS, nextUsers);
-    return { ok: true };
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await apiRequest<void>('/auth/me/password', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
   },
-
+  async deleteAccount(): Promise<void> {
+    await apiRequest<void>('/auth/me', { method: 'DELETE', headers: authHeaders() });
+    storageService.clearAllAppData();
+  },
   logout(): void {
-    storageService.remove(STORAGE_KEYS.SESSION);
-  },
-
-  deleteAccount(userId: string): void {
-    const users = getUsers().filter((u) => u.id !== userId);
-    storageService.set(STORAGE_KEYS.USERS, users);
     storageService.clearAllAppData();
   },
 };

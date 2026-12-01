@@ -119,15 +119,23 @@ export function AnalysisDetailPage() {
             subtitle: 'No allergen or condition conflicts detected',
           };
 
-  const handleToggleSave = () => {
-    const nextSaved = toggleSavedAnalysis(product.id);
-    showToast({
-      type: 'success',
-      title: nextSaved ? 'Analysis saved' : 'Removed from saved',
-      description: nextSaved
-        ? `${product.productName} has been bookmarked in your history.`
-        : `${product.productName} was removed from saved items.`,
-    });
+  const handleToggleSave = async () => {
+    try {
+      const nextSaved = await toggleSavedAnalysis(product.id);
+      showToast({
+        type: 'success',
+        title: nextSaved ? 'Analysis saved' : 'Removed from saved',
+        description: nextSaved
+          ? `${product.productName} has been bookmarked in your history.`
+          : `${product.productName} was removed from saved items.`,
+      });
+    } catch (error) {
+      showToast({
+        type: 'error',
+        title: 'Could not update bookmark',
+        description: error instanceof Error ? error.message : 'Please try again.',
+      });
+    }
   };
 
   const handleCompare = () => {

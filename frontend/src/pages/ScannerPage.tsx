@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, Check, HeartPulse, RefreshCw, ScanLine } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/common/Button';
@@ -25,6 +25,10 @@ export function ScannerPage() {
   const [includeProfile, setIncludeProfile] = useState(
     preferences.privacy.applyProfileByDefault
   );
+
+  useEffect(() => {
+    setIncludeProfile(preferences.privacy.applyProfileByDefault);
+  }, [preferences.privacy.applyProfileByDefault]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);

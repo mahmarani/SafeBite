@@ -2,18 +2,19 @@
 
 import pytest
 
-from backend.api.orchestrator import _compute_health_score, _derive_product_name, _resolve_category, _score_to_grade, _build_ingredient_items
+from backend.api.orchestrator import _build_ingredient_items, _compute_health_score, _derive_product_name, _grade_to_health_status, _resolve_category, _score_to_grade
 from backend.api.contracts import ExtractedEntity
 
 
 @pytest.mark.parametrize("levels,additives,expected", [
-    ({"sodium_mg": "low", "sugars_g": "low"}, [], (88.0, "Healthy")),
-    ({"sodium_mg": "moderate", "sugars_g": "low"}, [], (81.0, "Healthy")),
-    ({"sodium_mg": "high", "sugars_g": "low"}, [], (72.0, "Moderate")),
-    ({"a": "high", "b": "high"}, [], (56.0, "Requires attention")),
-    ({"a": "high", "b": "high", "c": "high"}, ["x"], (36.0, "Requires attention")),
+    ({"total_fat_g": "low", "saturated_fat_g": "low", "sugars_g": "low", "sodium_mg": "low"}, [], (100.0, "Healthy")),
+    ({"total_fat_g": "low", "saturated_fat_g": "low", "sugars_g": "moderate", "sodium_mg": "low"}, [], (80.0, "Healthy")),
+    ({"total_fat_g": "low", "saturated_fat_g": "low", "sugars_g": "high", "sodium_mg": "low"}, [], (48.0, "Requires attention")),
+    ({"total_fat_g": "high", "saturated_fat_g": "high"}, [], (None, "Unknown")),
+    ({"total_fat_g": "high", "saturated_fat_g": "high", "sugars_g": "high", "sodium_mg": "high"}, ["x"], (0.0, "Requires attention")),
     ({"a": "unknown", "b": "low"}, [], (None, "Unknown")),
     ({"a": "unknown"}, [], (None, "Unknown")),
+    ({"a": "high", "b": "high", "c": "high"}, [], (None, "Unknown")),
     ({}, ["x", "y"], (None, "Unknown")),
 ])
 def test_score_health_status_cases(levels, additives, expected):
@@ -23,6 +24,14 @@ def test_score_health_status_cases(levels, additives, expected):
 @pytest.mark.parametrize("score,grade", [(None, None), (100, "A"), (88, "A"), (87.9, "B"), (80, "B"), (79.9, "C"), (65, "C"), (64.9, "D"), (50, "D"), (49.9, "E")])
 def test_grade_cutoff_cases(score, grade):
     assert _score_to_grade(score) == grade
+
+
+@pytest.mark.parametrize("grade,status", [
+    (None, "Unknown"), ("A", "Healthy"), ("B", "Healthy"),
+    ("C", "Moderate"), ("D", "Requires attention"), ("E", "Requires attention"),
+])
+def test_health_status_matches_displayed_grade(grade, status):
+    assert _grade_to_health_status(grade) == status
 
 
 @pytest.mark.parametrize("name,filename,expected", [
